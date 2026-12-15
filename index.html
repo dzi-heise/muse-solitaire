@@ -1,0 +1,991 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>Solitaire</title>
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+      body { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)); }
+    </style>
+    <style>
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      :root {
+        color-scheme: light dark;
+        --cw: 72px;
+        --ch: calc(var(--cw) * 1.42);
+        --gap: 8px;
+        --felt-1: #1d7a4c;
+        --felt-2: #0e5230;
+        --felt-edge: #093a22;
+        --panel: rgba(6, 38, 23, .55);
+        --panel-line: rgba(255, 255, 255, .16);
+        --ink: #f4f1e4;
+        --ink-dim: #cfe3d4;
+        --gold: #e8b64c;
+        --gold-ink: #3a2a05;
+        --slot-line: rgba(255, 255, 255, .35);
+        --slot-fill: rgba(255, 255, 255, .07);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --felt-1: #125c38;
+          --felt-2: #07331e;
+          --felt-edge: #04220f;
+          --panel: rgba(2, 24, 13, .6);
+        }
+      }
+      html, body { margin: 0; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(120% 90% at 50% 0%, var(--felt-1) 0%, var(--felt-2) 62%, var(--felt-edge) 100%);
+        background-attachment: fixed;
+        min-height: 100dvh;
+      }
+      .app { max-width: 800px; margin: 0 auto; padding: 12px 12px 28px; }
+
+      /* ---------- Toolbar ---------- */
+      .toolbar {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+        background: var(--panel); border: 1px solid var(--panel-line);
+        border-radius: 14px; padding: 10px 12px; margin-bottom: 10px;
+        backdrop-filter: blur(4px);
+      }
+      .stats { display: flex; gap: 14px; margin-right: auto; }
+      .stat { text-align: center; min-width: 52px; }
+      .stat .v { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+      .stat .k { font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-dim); }
+      .btn {
+        appearance: none; border: 1px solid var(--panel-line); cursor: pointer;
+        background: rgba(255,255,255,.1); color: var(--ink);
+        font: inherit; font-size: .92rem; font-weight: 600;
+        border-radius: 10px; padding: 8px 14px; min-height: 40px;
+        display: inline-flex; align-items: center; gap: 6px;
+      }
+      .btn:hover { background: rgba(255,255,255,.18); }
+      .btn:active { transform: translateY(1px); }
+      .btn:disabled { opacity: .38; cursor: default; transform: none; }
+      .btn.primary { background: var(--gold); color: var(--gold-ink); border-color: transparent; }
+      .btn.primary:hover { background: #f2c464; }
+      .btn.confirm, .btn.confirm:hover { background: #c0392b; color: #fff; border-color: transparent; }
+      .seg { display: inline-flex; border: 1px solid var(--panel-line); border-radius: 10px; overflow: hidden; }
+      .seg button {
+        appearance: none; border: 0; cursor: pointer; font: inherit; font-size: .88rem; font-weight: 600;
+        background: transparent; color: var(--ink-dim); padding: 8px 12px; min-height: 40px;
+      }
+      .seg button[aria-pressed="true"] { background: rgba(255,255,255,.22); color: var(--ink); }
+      .seg-label { font-size: .8rem; color: var(--ink-dim); margin-right: -4px; }
+      @media (min-width: 700px) {
+        .stats { gap: 10px; }
+        .stat { min-width: 46px; }
+        .btn { padding: 8px 11px; font-size: .88rem; }
+        .seg button { padding: 8px 10px; font-size: .85rem; }
+      }
+      #autoBtn { display: none; }
+      #autoBtn.show { display: inline-flex; }
+
+      .message {
+        min-height: 1.5em; margin: 2px 4px 8px; font-size: .95rem; color: var(--ink);
+        text-shadow: 0 1px 2px rgba(0,0,0,.35);
+      }
+      .message:empty::before { content: "\00a0"; }
+
+      /* ---------- Board ---------- */
+      .board { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+      .toprow, .tableau {
+        display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--gap);
+      }
+      .toprow { margin-bottom: calc(var(--gap) * 1.6); }
+      .slot, .column { position: relative; width: var(--cw); justify-self: center; }
+      .slot { height: var(--ch); }
+      .column { min-height: var(--ch); }
+      .slot .ghost, .column .ghost {
+        position: absolute; inset: 0; height: var(--ch);
+        border: 2px dashed var(--slot-line); border-radius: calc(var(--cw) * .09);
+        background: var(--slot-fill);
+        display: flex; align-items: center; justify-content: center;
+        font-size: calc(var(--cw) * .42); color: rgba(255,255,255,.4);
+        pointer-events: none;
+      }
+      .slot.drop-ok .ghost, .column.drop-ok .ghost {
+        border-color: var(--gold); background: rgba(232,182,76,.18); color: var(--gold);
+      }
+      .slot.hint-dest .ghost, .column.hint-dest .ghost {
+        border-color: var(--gold); animation: pulse 0.7s ease-in-out infinite alternate;
+      }
+      @keyframes pulse { from { box-shadow: 0 0 0 0 rgba(232,182,76,.0);} to { box-shadow: 0 0 0 5px rgba(232,182,76,.45);} }
+      .stock-count {
+        position: absolute; right: -4px; bottom: -4px; z-index: 60;
+        background: rgba(0,0,0,.65); color: #fff; font-size: .72rem; font-weight: 700;
+        border-radius: 999px; padding: 1px 7px; pointer-events: none;
+      }
+
+      /* ---------- Cards ---------- */
+      .card {
+        position: absolute; left: 0; top: 0;
+        width: var(--cw); height: var(--ch);
+        background: linear-gradient(160deg, #ffffff 0%, #f3f1ea 100%);
+        border-radius: calc(var(--cw) * .09);
+        border: 1px solid #b9b4a6;
+        box-shadow: 0 1px 3px rgba(0,0,0,.35);
+        color: #1c1c22;
+        font-family: Georgia, "Times New Roman", serif;
+        cursor: grab;
+        touch-action: none;
+      }
+      .card.red { color: #c0272d; }
+      .card.back {
+        cursor: pointer;
+        background:
+          repeating-linear-gradient(45deg, rgba(255,255,255,.14) 0 2px, transparent 2px 7px),
+          repeating-linear-gradient(-45deg, rgba(255,255,255,.14) 0 2px, transparent 2px 7px),
+          linear-gradient(160deg, #274b8f, #16294f);
+        border-color: #0e1c38;
+      }
+      .card.back::after {
+        content: ""; position: absolute; inset: calc(var(--cw) * .07);
+        border: 2px solid rgba(255,255,255,.75);
+        border-radius: calc(var(--cw) * .05);
+      }
+      .card .corner {
+        position: absolute; display: flex; flex-direction: column; align-items: center;
+        line-height: .95; pointer-events: none;
+      }
+      .card .corner.tl { top: calc(var(--cw) * .05); left: calc(var(--cw) * .07); }
+      .card .corner.br { bottom: calc(var(--cw) * .05); right: calc(var(--cw) * .07); transform: rotate(180deg); }
+      .card .corner .r { font-size: calc(var(--cw) * .27); font-weight: 700; }
+      .card .corner .s { font-size: calc(var(--cw) * .22); }
+      .card .pip {
+        position: absolute; transform: translate(-50%, -50%);
+        font-size: calc(var(--cw) * .3); line-height: 1; pointer-events: none;
+      }
+      .card .pip.flip { transform: translate(-50%, -50%) rotate(180deg); }
+      .card .ace {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        font-size: calc(var(--cw) * .78); pointer-events: none;
+      }
+      .card .face {
+        position: absolute; inset: 16% 15%;
+        border: 1.5px solid currentColor; border-radius: calc(var(--cw) * .06);
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        pointer-events: none; opacity: .92;
+        background: radial-gradient(circle at 50% 38%, rgba(232,182,76,.28), transparent 70%);
+      }
+      .card .face .fl { font-size: calc(var(--cw) * .52); font-weight: 700; line-height: 1; }
+      .card .face .fs { font-size: calc(var(--cw) * .3); line-height: 1.1; }
+      .card.selected { outline: 3px solid var(--gold); outline-offset: 1px; transform: translateY(-3px); }
+      .card.hint-src { outline: 3px solid var(--gold); outline-offset: 1px; animation: pulse .7s ease-in-out infinite alternate; }
+      .card.flip-in { animation: flipIn .32s ease; }
+      @keyframes flipIn { from { transform: rotateY(88deg); } to { transform: rotateY(0); } }
+      .card.deal-in { animation: dealIn .3s ease both; }
+      @keyframes dealIn { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
+
+      #dragLayer { position: fixed; inset: 0; pointer-events: none; z-index: 200; }
+      #dragLayer .card { box-shadow: 0 10px 24px rgba(0,0,0,.45); cursor: grabbing; }
+
+      /* ---------- Rules & win ---------- */
+      details.rules {
+        margin-top: 26px; background: var(--panel); border: 1px solid var(--panel-line);
+        border-radius: 14px; padding: 6px 16px;
+      }
+      details.rules summary { cursor: pointer; font-weight: 700; padding: 10px 0; }
+      details.rules p, details.rules li { color: var(--ink-dim); line-height: 1.55; font-size: .94rem; }
+      details.rules ul { padding-left: 1.2em; }
+
+      #winOverlay {
+        position: fixed; inset: 0; z-index: 300; display: none;
+        align-items: center; justify-content: center; padding: 20px;
+        background: rgba(3, 26, 15, .72); backdrop-filter: blur(3px);
+      }
+      #winOverlay.show { display: flex; }
+      .win-card {
+        background: #fdfbf3; color: #17301f; border-radius: 20px; text-align: center;
+        padding: 34px 38px; max-width: 380px; width: 100%;
+        box-shadow: 0 24px 60px rgba(0,0,0,.5);
+        animation: winPop .45s cubic-bezier(.2,1.6,.4,1) both;
+      }
+      @keyframes winPop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+      .win-card .suits { font-size: 2rem; letter-spacing: .3em; }
+      .win-card .suits .r { color: #c0272d; }
+      .win-card h2 { margin: 8px 0 4px; font-size: 1.9rem; font-family: Georgia, serif; }
+      .win-card p { margin: 4px 0 18px; color: #4a5a4e; }
+      .win-stats { display: flex; justify-content: center; gap: 26px; margin-bottom: 22px; }
+      .win-stats .v { font-size: 1.4rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+      .win-stats .k { font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: #7a8a7d; }
+      .win-card .btn { font-size: 1rem; padding: 12px 26px; }
+      .confetti {
+        position: fixed; top: -40px; z-index: 290; pointer-events: none;
+        animation: fall linear both;
+      }
+      @keyframes fall {
+        to { transform: translateY(112dvh) rotate(720deg); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .card.flip-in, .card.deal-in, .win-card, .confetti { animation: none !important; }
+        .confetti { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div class="toolbar" aria-label="Spielsteuerung">
+        <div class="stats">
+          <div class="stat"><div class="v" id="statTime">0:00</div><div class="k">Zeit</div></div>
+          <div class="stat"><div class="v" id="statMoves">0</div><div class="k">Züge</div></div>
+          <div class="stat"><div class="v" id="statScore">0</div><div class="k">Punkte</div></div>
+        </div>
+        <span class="seg-label" id="drawLabel">Ziehen</span>
+        <span class="seg" role="group" aria-labelledby="drawLabel">
+          <button type="button" id="draw1" aria-pressed="true">1 Karte</button>
+          <button type="button" id="draw3" aria-pressed="false">3 Karten</button>
+        </span>
+        <button type="button" class="btn" id="undoBtn" disabled>↩ Rückgängig</button>
+        <button type="button" class="btn" id="hintBtn">💡 Tipp</button>
+        <button type="button" class="btn primary" id="autoBtn">✨ Automatisch ablegen</button>
+        <button type="button" class="btn primary" id="newBtn">Neues Spiel</button>
+      </div>
+
+      <p class="message" id="message" aria-live="polite"></p>
+
+      <div class="board" id="board">
+        <div class="toprow" id="toprow"></div>
+        <div class="tableau" id="tableau"></div>
+      </div>
+
+      <details class="rules">
+        <summary>So geht Klondike-Solitaire</summary>
+        <p>Ziel ist es, alle 52 Karten nach Farben geordnet auf die vier Ablagestapel oben rechts zu legen – vom Ass bis zum König.</p>
+        <ul>
+          <li><strong>Tableau (7 Spalten):</strong> Karten werden absteigend und in wechselnder Farbe angelegt (z.&nbsp;B. rote 7 auf schwarze 8). Ganze Reihen lassen sich gemeinsam bewegen. Auf eine leere Spalte darf nur ein König.</li>
+          <li><strong>Ablage:</strong> Aufsteigend nach Farbe, beginnend mit dem Ass.</li>
+          <li><strong>Ziehen:</strong> Tippe auf den verdeckten Stapel links oben, um Karten aufzudecken. Ist er leer, tippe erneut, um den Abwurfstapel umzudrehen.</li>
+          <li><strong>Steuerung:</strong> Karten ziehen und ablegen, oder antippen und dann das Ziel antippen. Doppeltippen legt eine Karte direkt auf die Ablage, wenn möglich.</li>
+        </ul>
+      </details>
+    </div>
+
+    <div id="dragLayer"></div>
+
+    <div id="winOverlay" role="dialog" aria-modal="true" aria-labelledby="winTitle">
+      <div class="win-card">
+        <div class="suits">♠<span class="r">♥</span><span class="r">♦</span>♣</div>
+        <h2 id="winTitle">Gewonnen!</h2>
+        <p>Alle 52 Karten liegen auf der Ablage. Stark gespielt!</p>
+        <div class="win-stats">
+          <div><div class="v" id="winTime">0:00</div><div class="k">Zeit</div></div>
+          <div><div class="v" id="winMoves">0</div><div class="k">Züge</div></div>
+          <div><div class="v" id="winScore">0</div><div class="k">Punkte</div></div>
+        </div>
+        <button type="button" class="btn primary" id="winNewBtn">Noch ein Spiel</button>
+      </div>
+    </div>
+
+    <script>
+      "use strict";
+      var SUITS = ["♠", "♥", "♦", "♣"];
+      var SUIT_NAMES = ["Pik", "Herz", "Karo", "Kreuz"];
+      var RANKS = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "B", "D", "K"];
+      var RANK_NAMES = ["", "Ass", "2", "3", "4", "5", "6", "7", "8", "9", "10", "Bube", "Dame", "König"];
+      // Pip layouts for ranks 2–10: [x%, y%, flipped]
+      var PIPS = {
+        2: [[50,18,0],[50,82,1]],
+        3: [[50,18,0],[50,50,0],[50,82,1]],
+        4: [[32,18,0],[68,18,0],[32,82,1],[68,82,1]],
+        5: [[32,18,0],[68,18,0],[50,50,0],[32,82,1],[68,82,1]],
+        6: [[32,18,0],[68,18,0],[32,50,0],[68,50,0],[32,82,1],[68,82,1]],
+        7: [[32,18,0],[68,18,0],[50,34,0],[32,50,0],[68,50,0],[32,82,1],[68,82,1]],
+        8: [[32,18,0],[68,18,0],[50,34,0],[32,50,0],[68,50,0],[50,66,1],[32,82,1],[68,82,1]],
+        9: [[32,16,0],[68,16,0],[32,38,0],[68,38,0],[50,50,0],[32,62,1],[68,62,1],[32,84,1],[68,84,1]],
+        10:[[32,16,0],[68,16,0],[50,27,0],[32,38,0],[68,38,0],[32,62,1],[68,62,1],[50,73,1],[32,84,1],[68,84,1]]
+      };
+
+      var boardEl = document.getElementById("board");
+      var toprowEl = document.getElementById("toprow");
+      var tableauEl = document.getElementById("tableau");
+      var dragLayer = document.getElementById("dragLayer");
+      var msgEl = document.getElementById("message");
+
+      var state = null;          // {stock, waste, foundations[4], tableau[7], moves, score}
+      var undoStack = [];
+      var drawCount = 1;
+      var selected = null;       // {type:'waste'|'foundation'|'tableau', index, cardIndex}
+      var hintMark = null;       // {cardId, destType, destIndex}
+      var flippedId = null;
+      var dealing = false;
+      var startedAt = null, elapsedBase = 0, timerInt = null, won = false;
+      var autoTimer = null;
+      var CW = 72, CH = 102, GAP = 8;
+
+      function isRed(card) { return card.suit === 1 || card.suit === 2; }
+      function cardName(card) { return SUIT_NAMES[card.suit] + " " + RANK_NAMES[card.rank]; }
+      function pileOf(type, index) {
+        if (type === "stock") return state.stock;
+        if (type === "waste") return state.waste;
+        if (type === "foundation") return state.foundations[index];
+        return state.tableau[index];
+      }
+
+      /* ---------------- Game setup ---------------- */
+      function newGame() {
+        stopAuto();
+        var deck = [];
+        for (var s = 0; s < 4; s++)
+          for (var r = 1; r <= 13; r++)
+            deck.push({ id: s * 13 + r, suit: s, rank: r, faceUp: false });
+        for (var i = deck.length - 1; i > 0; i--) {
+          var j = Math.floor(Math.random() * (i + 1));
+          var t = deck[i]; deck[i] = deck[j]; deck[j] = t;
+        }
+        state = { stock: [], waste: [], foundations: [[], [], [], []], tableau: [], moves: 0, score: 0 };
+        for (var c = 0; c < 7; c++) {
+          var col = [];
+          for (var k = 0; k <= c; k++) col.push(deck.pop());
+          col[col.length - 1].faceUp = true;
+          state.tableau.push(col);
+        }
+        state.stock = deck;
+        undoStack = [];
+        selected = null; hintMark = null; flippedId = null;
+        won = false; startedAt = null; elapsedBase = 0;
+        dealing = true;
+        document.getElementById("winOverlay").classList.remove("show");
+        setMessage("Viel Glück! Ziehe Karten vom Stapel oder lege Reihen im Tableau um.");
+        render();
+        setTimeout(function () { dealing = false; }, 700);
+        updateStats();
+      }
+
+      function snapshot() {
+        return JSON.stringify({
+          stock: state.stock, waste: state.waste,
+          foundations: state.foundations, tableau: state.tableau,
+          moves: state.moves, score: state.score
+        });
+      }
+      function pushHistory() {
+        undoStack.push(snapshot());
+        if (undoStack.length > 300) undoStack.shift();
+      }
+      function undo() {
+        if (!undoStack.length || autoTimer) return;
+        var s = JSON.parse(undoStack.pop());
+        state.stock = s.stock; state.waste = s.waste;
+        state.foundations = s.foundations; state.tableau = s.tableau;
+        state.moves = s.moves; state.score = s.score;
+        selected = null; hintMark = null; flippedId = null;
+        if (won) { won = false; document.getElementById("winOverlay").classList.remove("show"); startTimer(); }
+        setMessage("");
+        render(); updateStats();
+      }
+
+      /* ---------------- Rules ---------------- */
+      function canPlaceOnFoundation(card, fi) {
+        if (card.suit !== fi) return false;
+        var f = state.foundations[fi];
+        return f.length === 0 ? card.rank === 1 : f[f.length - 1].rank === card.rank - 1;
+      }
+      function canPlaceOnTableau(card, ti) {
+        var col = state.tableau[ti];
+        if (col.length === 0) return card.rank === 13;
+        var top = col[col.length - 1];
+        return top.faceUp && isRed(top) !== isRed(card) && top.rank === card.rank + 1;
+      }
+      function movableCards(type, index, cardIndex) {
+        var pile = pileOf(type, index);
+        if (type === "waste" || type === "foundation") {
+          return cardIndex === pile.length - 1 && pile.length ? [pile[cardIndex]] : null;
+        }
+        if (type === "tableau") {
+          var seq = pile.slice(cardIndex);
+          if (!seq.length || !seq[0].faceUp) return null;
+          for (var i = 1; i < seq.length; i++) {
+            if (!seq[i].faceUp) return null;
+            if (isRed(seq[i]) === isRed(seq[i - 1]) || seq[i].rank !== seq[i - 1].rank - 1) return null;
+          }
+          return seq;
+        }
+        return null;
+      }
+      function tryMove(src, destType, destIndex, opts) {
+        opts = opts || {};
+        if (src.type === destType && src.index === destIndex) return false;
+        var cards = movableCards(src.type, src.index, src.cardIndex);
+        if (!cards) return false;
+        var ok = destType === "foundation"
+          ? cards.length === 1 && canPlaceOnFoundation(cards[0], destIndex)
+          : canPlaceOnTableau(cards[0], destIndex);
+        if (!ok) return false;
+        if (!opts.skipHistory) pushHistory();
+        var srcPile = pileOf(src.type, src.index);
+        srcPile.splice(src.cardIndex, cards.length);
+        var destPile = pileOf(destType, destIndex);
+        for (var i = 0; i < cards.length; i++) destPile.push(cards[i]);
+        state.moves++;
+        // Score (classic Klondike)
+        if (src.type === "waste" && destType === "tableau") state.score += 5;
+        if (src.type === "waste" && destType === "foundation") state.score += 10;
+        if (src.type === "tableau" && destType === "foundation") state.score += 10;
+        if (src.type === "foundation" && destType === "tableau") state.score -= 15;
+        // Flip newly exposed tableau card
+        flippedId = null;
+        if (src.type === "tableau" && srcPile.length && !srcPile[srcPile.length - 1].faceUp) {
+          srcPile[srcPile.length - 1].faceUp = true;
+          flippedId = srcPile[srcPile.length - 1].id;
+          state.score += 5;
+        }
+        if (state.score < 0) state.score = 0;
+        selected = null; hintMark = null;
+        startTimer();
+        render(); updateStats();
+        checkWin();
+        return true;
+      }
+      function tryAutoFoundation(src) {
+        var cards = movableCards(src.type, src.index, src.cardIndex);
+        if (!cards || cards.length !== 1) return false;
+        return tryMove(src, "foundation", cards[0].suit);
+      }
+      function drawStock() {
+        if (autoTimer) return;
+        if (state.stock.length) {
+          pushHistory();
+          var n = Math.min(drawCount, state.stock.length);
+          for (var i = 0; i < n; i++) {
+            var c = state.stock.pop();
+            c.faceUp = true;
+            state.waste.push(c);
+          }
+          state.moves++;
+        } else if (state.waste.length) {
+          pushHistory();
+          while (state.waste.length) {
+            var w = state.waste.pop();
+            w.faceUp = false;
+            state.stock.push(w);
+          }
+          state.moves++;
+          state.score = Math.max(0, state.score - (drawCount === 1 ? 20 : 5));
+        } else {
+          return;
+        }
+        selected = null; hintMark = null; flippedId = null;
+        startTimer();
+        setMessage("");
+        render(); updateStats();
+      }
+
+      /* ---------------- Timer / stats ---------------- */
+      function elapsed() {
+        return elapsedBase + (startedAt ? Date.now() - startedAt : 0);
+      }
+      function fmtTime(ms) {
+        var s = Math.floor(ms / 1000);
+        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+      }
+      function startTimer() {
+        if (startedAt || won) return;
+        startedAt = Date.now();
+        timerInt = setInterval(function () {
+          document.getElementById("statTime").textContent = fmtTime(elapsed());
+        }, 500);
+      }
+      function stopTimer() {
+        elapsedBase = elapsed();
+        startedAt = null;
+        if (timerInt) clearInterval(timerInt);
+        timerInt = null;
+      }
+      function updateStats() {
+        document.getElementById("statTime").textContent = fmtTime(elapsed());
+        document.getElementById("statMoves").textContent = state.moves;
+        document.getElementById("statScore").textContent = state.score;
+        document.getElementById("undoBtn").disabled = !undoStack.length;
+        var canAuto = !won && state.stock.length === 0 &&
+          state.tableau.every(function (col) { return col.every(function (c) { return c.faceUp; }); }) &&
+          (state.waste.length > 0 || state.tableau.some(function (c) { return c.length; }));
+        document.getElementById("autoBtn").classList.toggle("show", canAuto && !autoTimer);
+      }
+      function setMessage(t) { msgEl.textContent = t; }
+
+      function checkWin() {
+        var total = state.foundations.reduce(function (a, f) { return a + f.length; }, 0);
+        if (total !== 52) return;
+        won = true;
+        stopAuto();
+        stopTimer();
+        // Time bonus, classic style
+        var secs = Math.max(30, Math.floor(elapsed() / 1000));
+        state.score += Math.round(700000 / secs);
+        updateStats();
+        document.getElementById("winTime").textContent = fmtTime(elapsed());
+        document.getElementById("winMoves").textContent = state.moves;
+        document.getElementById("winScore").textContent = state.score;
+        document.getElementById("winOverlay").classList.add("show");
+        confetti();
+      }
+      function confetti() {
+        var colors = ["#e8b64c", "#c0272d", "#ffffff", "#7fd6a4"];
+        for (var i = 0; i < 70; i++) {
+          var el = document.createElement("div");
+          el.className = "confetti";
+          el.textContent = SUITS[i % 4];
+          el.style.left = Math.random() * 100 + "vw";
+          el.style.color = colors[i % colors.length];
+          el.style.fontSize = 14 + Math.random() * 22 + "px";
+          el.style.animationDuration = 2.4 + Math.random() * 2.2 + "s";
+          el.style.animationDelay = Math.random() * 0.9 + "s";
+          document.body.appendChild(el);
+          (function (node) { setTimeout(function () { node.remove(); }, 6000); })(el);
+        }
+      }
+
+      /* ---------------- Auto-finish ---------------- */
+      function stopAuto() {
+        if (autoTimer) clearInterval(autoTimer);
+        autoTimer = null;
+      }
+      function autoFinish() {
+        if (autoTimer || won) return;
+        pushHistory();
+        autoTimer = setInterval(function () {
+          // Find the lowest-rank card that can go to a foundation
+          var best = null;
+          function consider(src) {
+            var cards = movableCards(src.type, src.index, src.cardIndex);
+            if (cards && cards.length === 1 && canPlaceOnFoundation(cards[0], cards[0].suit)) {
+              if (!best || cards[0].rank < best.rank) best = { src: src, rank: cards[0].rank, suit: cards[0].suit };
+            }
+          }
+          if (state.waste.length) consider({ type: "waste", index: 0, cardIndex: state.waste.length - 1 });
+          state.tableau.forEach(function (col, i) {
+            if (col.length) consider({ type: "tableau", index: i, cardIndex: col.length - 1 });
+          });
+          if (!best) {
+            stopAuto();
+            if (!won) setMessage("Automatisch geht es hier nicht weiter – ein paar Karten musst du noch umlegen.");
+            updateStats();
+            return;
+          }
+          tryMove(best.src, "foundation", best.suit, { skipHistory: true });
+          if (won) stopAuto();
+        }, 150);
+        updateStats();
+      }
+
+      /* ---------------- Hint ---------------- */
+      function findHint() {
+        var candidates = [];
+        function add(prio, src, destType, destIndex, text) {
+          candidates.push({ prio: prio, src: src, destType: destType, destIndex: destIndex, text: text });
+        }
+        var sources = [];
+        if (state.waste.length) sources.push({ type: "waste", index: 0, cardIndex: state.waste.length - 1 });
+        state.tableau.forEach(function (col, i) {
+          col.forEach(function (c, ci) {
+            if (c.faceUp) sources.push({ type: "tableau", index: i, cardIndex: ci });
+          });
+        });
+        sources.forEach(function (src) {
+          var cards = movableCards(src.type, src.index, src.cardIndex);
+          if (!cards) return;
+          var card = cards[0];
+          var reveals = src.type === "tableau" && src.cardIndex > 0 && !state.tableau[src.index][src.cardIndex - 1].faceUp;
+          if (cards.length === 1 && canPlaceOnFoundation(card, card.suit)) {
+            add(reveals ? 1 : 3, src, "foundation", card.suit,
+              "Lege " + cardName(card) + " auf die Ablage.");
+          }
+          for (var t = 0; t < 7; t++) {
+            if (src.type === "tableau" && src.index === t) continue;
+            if (!canPlaceOnTableau(card, t)) continue;
+            var destEmpty = state.tableau[t].length === 0;
+            if (destEmpty && src.type === "tableau" && src.cardIndex === 0) continue; // pointless king shuffle
+            var prio = reveals ? 0 : (src.type === "waste" ? 2 : 4);
+            var destTop = state.tableau[t][state.tableau[t].length - 1];
+            add(prio, src, "tableau", t,
+              destEmpty
+                ? "Lege " + cardName(card) + " auf die leere Spalte " + (t + 1) + "."
+                : "Lege " + cardName(card) + " auf " + cardName(destTop) + ".");
+          }
+        });
+        candidates.sort(function (a, b) { return a.prio - b.prio; });
+        return candidates[0] || null;
+      }
+      function showHint() {
+        if (autoTimer || won) return;
+        var hint = findHint();
+        selected = null;
+        if (hint) {
+          var cards = movableCards(hint.src.type, hint.src.index, hint.src.cardIndex);
+          hintMark = { cardId: cards[0].id, destType: hint.destType, destIndex: hint.destIndex };
+          setMessage("Tipp: " + hint.text);
+        } else if (state.stock.length) {
+          hintMark = { cardId: -1, destType: "stock", destIndex: 0 };
+          setMessage("Tipp: Ziehe eine neue Karte vom Stapel.");
+        } else if (state.waste.length) {
+          hintMark = { cardId: -1, destType: "stock", destIndex: 0 };
+          setMessage("Tipp: Drehe den Abwurfstapel um und ziehe von vorn.");
+        } else {
+          hintMark = null;
+          setMessage("Keine Züge mehr möglich. Starte ein neues Spiel oder mache Züge rückgängig.");
+        }
+        render();
+        setTimeout(function () {
+          if (hintMark) { hintMark = null; render(); }
+        }, 3200);
+      }
+
+      /* ---------------- Rendering ---------------- */
+      function layout() {
+        var w = boardEl.clientWidth;
+        GAP = window.innerWidth < 520 ? 6 : 10;
+        CW = Math.min(104, Math.floor((w - 6 * GAP) / 7));
+        CH = Math.round(CW * 1.42);
+        document.documentElement.style.setProperty("--cw", CW + "px");
+        document.documentElement.style.setProperty("--gap", GAP + "px");
+      }
+      function cardEl(card, type, index, cardIndex) {
+        var el = document.createElement("div");
+        el.className = "card" + (card.faceUp ? (isRed(card) ? " red" : "") : " back");
+        el.dataset.type = type;
+        el.dataset.index = index;
+        el.dataset.cardIndex = cardIndex;
+        el.dataset.cardId = card.id;
+        // Only operable cards are buttons: face-up cards and the stock top.
+        // Face-down tableau cards are overlapped by design and not tappable.
+        if (card.faceUp || type === "stock") {
+          el.setAttribute("role", "button");
+          el.setAttribute("aria-label", card.faceUp ? cardName(card) : "Karte vom Stapel ziehen");
+        } else {
+          el.setAttribute("aria-hidden", "true");
+        }
+        if (!card.faceUp) return el;
+        var suit = SUITS[card.suit], rank = RANKS[card.rank];
+        var html = "";
+        html += '<span class="corner tl"><span class="r">' + rank + '</span><span class="s">' + suit + "</span></span>";
+        html += '<span class="corner br"><span class="r">' + rank + '</span><span class="s">' + suit + "</span></span>";
+        if (card.rank === 1) {
+          html += '<span class="ace">' + suit + "</span>";
+        } else if (card.rank >= 11) {
+          html += '<span class="face"><span class="fl">' + rank + '</span><span class="fs">' + suit + "</span></span>";
+        } else {
+          PIPS[card.rank].forEach(function (p) {
+            html += '<span class="pip' + (p[2] ? " flip" : "") + '" style="left:' + p[0] + "%;top:" + p[1] + '%">' + suit + "</span>";
+          });
+        }
+        el.innerHTML = html;
+        if (selected && selected.type === type && selected.index === index && cardIndex >= selected.cardIndex)
+          el.classList.add("selected");
+        if (hintMark && hintMark.cardId === card.id) el.classList.add("hint-src");
+        if (flippedId === card.id) el.classList.add("flip-in");
+        return el;
+      }
+      function slotEl(type, index, ghostText) {
+        var el = document.createElement("div");
+        el.className = type === "tableau" ? "column" : "slot";
+        el.dataset.type = type;
+        el.dataset.index = index;
+        var ghost = document.createElement("div");
+        ghost.className = "ghost";
+        ghost.textContent = ghostText || "";
+        el.appendChild(ghost);
+        if (hintMark && hintMark.destType === type && hintMark.destIndex === index)
+          el.classList.add("hint-dest");
+        return el;
+      }
+      function render() {
+        layout();
+        toprowEl.innerHTML = "";
+        tableauEl.innerHTML = "";
+
+        // Stock
+        var stockSlot = slotEl("stock", 0, state.waste.length ? "↻" : "");
+        stockSlot.setAttribute("aria-label", "Ziehstapel");
+        if (state.stock.length) {
+          var top = state.stock[state.stock.length - 1];
+          var sc = cardEl(top, "stock", 0, state.stock.length - 1);
+          sc.style.zIndex = 2;
+          stockSlot.appendChild(sc);
+          var badge = document.createElement("span");
+          badge.className = "stock-count";
+          badge.textContent = state.stock.length;
+          stockSlot.appendChild(badge);
+        }
+        toprowEl.appendChild(stockSlot);
+
+        // Waste (fan last 3 when drawing 3)
+        var wasteSlot = slotEl("waste", 0, "");
+        var showN = drawCount === 3 ? 3 : 1;
+        var start = Math.max(0, state.waste.length - showN);
+        for (var wi = start; wi < state.waste.length; wi++) {
+          var wc = cardEl(state.waste[wi], "waste", 0, wi);
+          wc.style.left = (wi - start) * Math.round(CW * 0.26) + "px";
+          wc.style.zIndex = wi - start + 2;
+          if (wi < state.waste.length - 1) {
+            wc.style.pointerEvents = "none";
+            wc.removeAttribute("role");
+            wc.setAttribute("aria-hidden", "true");
+          }
+          wasteSlot.appendChild(wc);
+        }
+        toprowEl.appendChild(wasteSlot);
+
+        // Spacer
+        var spacer = document.createElement("div");
+        toprowEl.appendChild(spacer);
+
+        // Foundations
+        for (var f = 0; f < 4; f++) {
+          var fSlot = slotEl("foundation", f, SUITS[f]);
+          var pile = state.foundations[f];
+          if (pile.length) {
+            var fc = cardEl(pile[pile.length - 1], "foundation", f, pile.length - 1);
+            fc.style.zIndex = 2;
+            fSlot.appendChild(fc);
+          }
+          toprowEl.appendChild(fSlot);
+        }
+
+        // Tableau
+        var availH = Math.max(340, window.innerHeight - 320);
+        state.tableau.forEach(function (col, ci) {
+          var colEl = slotEl("tableau", ci, "");
+          var upOff = Math.max(17, CH * 0.3);
+          var downOff = Math.max(10, CH * 0.16);
+          var total = 0;
+          col.forEach(function (c, i) { if (i) total += col[i - 1].faceUp ? upOff : downOff; });
+          if (CH + total > availH && total > 0) {
+            var scale = Math.max(0.42, (availH - CH) / total);
+            upOff *= scale; downOff *= scale;
+            total = 0;
+            col.forEach(function (c, i) { if (i) total += col[i - 1].faceUp ? upOff : downOff; });
+          }
+          var y = 0;
+          col.forEach(function (card, i) {
+            if (i) y += col[i - 1].faceUp ? upOff : downOff;
+            var el = cardEl(card, "tableau", ci, i);
+            el.style.top = Math.round(y) + "px";
+            el.style.zIndex = i + 2;
+            if (dealing) {
+              el.classList.add("deal-in");
+              el.style.animationDelay = (ci * 55 + i * 18) + "ms";
+            }
+            colEl.appendChild(el);
+          });
+          colEl.style.height = Math.round(CH + total) + "px";
+          tableauEl.appendChild(colEl);
+        });
+      }
+
+      /* ---------------- Interaction ---------------- */
+      var drag = null;
+      var lastClick = { cardId: null, time: 0 };
+      var busy = false;
+
+      function srcFromEl(el) {
+        return {
+          type: el.dataset.type,
+          index: parseInt(el.dataset.index, 10),
+          cardIndex: parseInt(el.dataset.cardIndex, 10)
+        };
+      }
+      function clearDropMarks() {
+        boardEl.querySelectorAll(".drop-ok").forEach(function (n) { n.classList.remove("drop-ok"); });
+      }
+      function dropTargetAt(x, y) {
+        var found = null;
+        boardEl.querySelectorAll(".slot, .column").forEach(function (el) {
+          var t = el.dataset.type;
+          if (t !== "foundation" && t !== "tableau") return;
+          var r = el.getBoundingClientRect();
+          var padX = 6, padTop = 10, padBottom = t === "tableau" ? CH * 0.5 : 14;
+          if (x >= r.left - padX && x <= r.right + padX && y >= r.top - padTop && y <= r.bottom + padBottom) {
+            if (t === "foundation" || !found) found = { type: t, index: parseInt(el.dataset.index, 10), el: el };
+          }
+        });
+        return found;
+      }
+
+      boardEl.addEventListener("pointerdown", function (e) {
+        if (busy || autoTimer || won) return;
+        var cardNode = e.target.closest(".card");
+        if (!cardNode) return;
+        var src = srcFromEl(cardNode);
+        if (src.type === "stock") return; // handled on pointerup
+        var cards = movableCards(src.type, src.index, src.cardIndex);
+        if (!cards) return;
+        drag = {
+          src: src, startX: e.clientX, startY: e.clientY,
+          active: false, els: [], pointerId: e.pointerId
+        };
+        e.preventDefault();
+      });
+
+      window.addEventListener("pointermove", function (e) {
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        var dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+        if (!drag.active) {
+          if (Math.hypot(dx, dy) < 7) return;
+          // Lift the sequence into the drag layer
+          var container = boardEl.querySelector(
+            '[data-type="' + drag.src.type + '"][data-index="' + drag.src.index + '"]');
+          var nodes = Array.prototype.slice.call(container.querySelectorAll(".card"))
+            .filter(function (n) { return parseInt(n.dataset.cardIndex, 10) >= drag.src.cardIndex; });
+          if (!nodes.length) { drag = null; return; }
+          nodes.forEach(function (n, i) {
+            var r = n.getBoundingClientRect();
+            n.classList.remove("selected");
+            n.style.left = r.left + "px";
+            n.style.top = r.top + "px";
+            n.style.zIndex = 200 + i;
+            dragLayer.appendChild(n);
+            drag.els.push(n);
+          });
+          drag.active = true;
+          selected = null;
+        }
+        drag.els.forEach(function (n) {
+          n.style.transform = "translate(" + dx + "px," + dy + "px)";
+        });
+        clearDropMarks();
+        var target = dropTargetAt(e.clientX, e.clientY);
+        if (target) {
+          var cards = movableCards(drag.src.type, drag.src.index, drag.src.cardIndex);
+          var ok = cards && (target.type === "foundation"
+            ? cards.length === 1 && canPlaceOnFoundation(cards[0], target.index)
+            : canPlaceOnTableau(cards[0], target.index));
+          if (ok && !(drag.src.type === target.type && drag.src.index === target.index))
+            target.el.classList.add("drop-ok");
+        }
+      });
+
+      window.addEventListener("pointerup", function (e) {
+        if (busy) return;
+        // Drag finish
+        if (drag && e.pointerId === drag.pointerId) {
+          var d = drag; drag = null;
+          clearDropMarks();
+          if (d.active) {
+            var target = dropTargetAt(e.clientX, e.clientY);
+            if (target && tryMove(d.src, target.type, target.index)) {
+              dragLayer.innerHTML = "";
+              setMessage("");
+              return;
+            }
+            // Snap back
+            busy = true;
+            d.els.forEach(function (n) {
+              n.style.transition = "transform .18s ease";
+              n.style.transform = "translate(0,0)";
+            });
+            setTimeout(function () {
+              dragLayer.innerHTML = "";
+              busy = false;
+              render();
+            }, 190);
+            return;
+          }
+          handleCardClick(d.src);
+          return;
+        }
+        if (autoTimer || won) return;
+        // Clicks not starting on a movable card: stock, empty slots, destinations
+        if (!boardEl.contains(e.target)) return;
+        var cardNode = e.target.closest(".card");
+        var slotNode = e.target.closest(".slot, .column");
+        if (cardNode && cardNode.dataset.type === "stock") { drawStock(); return; }
+        if (!slotNode) return;
+        var t = slotNode.dataset.type, idx = parseInt(slotNode.dataset.index, 10);
+        if (t === "stock") { drawStock(); return; }
+        if (selected && (t === "foundation" || t === "tableau")) {
+          if (tryMove(selected, t, idx)) { setMessage(""); return; }
+          if (cardNode) {
+            // fall through to selecting the clicked card instead
+            var src = srcFromEl(cardNode);
+            if (movableCards(src.type, src.index, src.cardIndex)) {
+              selected = src; hintMark = null; render(); return;
+            }
+          }
+          setMessage("Dieser Zug geht so nicht.");
+          return;
+        }
+        if (cardNode) {
+          var s2 = srcFromEl(cardNode);
+          if (movableCards(s2.type, s2.index, s2.cardIndex)) {
+            selected = s2; hintMark = null; render();
+          }
+        }
+      });
+
+      function handleCardClick(src) {
+        if (autoTimer || won) return;
+        var cards = movableCards(src.type, src.index, src.cardIndex);
+        if (!cards) return;
+        var now = Date.now();
+        // Double-click / double-tap: send to foundation
+        if (lastClick.cardId === cards[0].id && now - lastClick.time < 380) {
+          lastClick = { cardId: null, time: 0 };
+          if (tryAutoFoundation(src)) { setMessage(""); return; }
+        }
+        lastClick = { cardId: cards[0].id, time: now };
+        // Clicking a destination while something is selected
+        if (selected && !(selected.type === src.type && selected.index === src.index)) {
+          if (src.type === "tableau" || src.type === "foundation") {
+            if (tryMove(selected, src.type, src.index)) { setMessage(""); return; }
+          }
+        }
+        // Toggle selection
+        if (selected && selected.type === src.type && selected.index === src.index &&
+            selected.cardIndex === src.cardIndex) {
+          selected = null;
+        } else {
+          selected = src;
+        }
+        hintMark = null;
+        render();
+      }
+
+      /* ---------------- Controls ---------------- */
+      var newBtn = document.getElementById("newBtn");
+      var confirmTimer = null;
+      newBtn.addEventListener("click", function () {
+        if (state.moves > 0 && !won && !newBtn.classList.contains("confirm")) {
+          newBtn.classList.add("confirm");
+          newBtn.textContent = "Wirklich neu starten?";
+          confirmTimer = setTimeout(resetNewBtn, 3000);
+          return;
+        }
+        resetNewBtn();
+        newGame();
+      });
+      function resetNewBtn() {
+        newBtn.classList.remove("confirm");
+        newBtn.textContent = "Neues Spiel";
+        if (confirmTimer) clearTimeout(confirmTimer);
+      }
+      document.getElementById("winNewBtn").addEventListener("click", newGame);
+      document.getElementById("undoBtn").addEventListener("click", undo);
+      document.getElementById("hintBtn").addEventListener("click", showHint);
+      document.getElementById("autoBtn").addEventListener("click", autoFinish);
+      function setDraw(n) {
+        drawCount = n;
+        document.getElementById("draw1").setAttribute("aria-pressed", n === 1 ? "true" : "false");
+        document.getElementById("draw3").setAttribute("aria-pressed", n === 3 ? "true" : "false");
+        render();
+      }
+      document.getElementById("draw1").addEventListener("click", function () { setDraw(1); });
+      document.getElementById("draw3").addEventListener("click", function () { setDraw(3); });
+
+      var resizeTimer = null;
+      window.addEventListener("resize", function () {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(render, 120);
+      });
+
+      newGame();
+    </script>
+  </body>
+</html>
