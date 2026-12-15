@@ -4,7 +4,9 @@ Klassisches Klondike-Solitaire als eigenständige Web-App in einer einzigen HTML
 
 ## Spielen
 
-`index.html` im Browser öffnen – keine Installation und kein Build nötig.
+**Direkt spielen:** https://dzi-heise.github.io/muse-solitaire/
+
+Alternativ `index.html` im Browser öffnen – keine Installation und kein Build nötig.
 
 ## Funktionen
 
